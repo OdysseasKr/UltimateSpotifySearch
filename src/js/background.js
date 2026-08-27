@@ -40,6 +40,64 @@ const getStorageAndSearch = async (tabId, term) => {
   handler(tabId, term);
 };
 
+// Matches https://open.spotify.com/search/<term> and the localized
+// https://open.spotify.com/intl-xx/search/<term> variant.
+const SPOTIFY_SEARCH_URL =
+  /^https:\/\/open\.spotify\.com\/(?:intl-[a-zA-Z-]+\/)?search\/([^/?#]+)/;
+
+// Tabs currently being redirected, so a second onUpdated event for the
+// same navigation (e.g. a title/favicon update firing before the tab is
+// actually removed) doesn't try to handle it twice.
+const redirectingTabs = new Set();
+
+/*
+ * If a tab navigates to an open.spotify.com search URL from outside the
+ * extension (a link clicked in another app, a bookmark, etc.) and the
+ * "Redirect Web Player Spotify Searches to the Desktop App" option is
+ * enabled, hand the search off to the app instead and close the
+ * now-unused web player tab.
+ */
+const redirectExternalSearchToDesktop = async (tabId, url) => {
+  const match = url.match(SPOTIFY_SEARCH_URL);
+  if (!match || redirectingTabs.has(tabId)) {
+    return;
+  }
+
+  const result = await chrome.storage.local.get(
+    "redirectWebSearchesToDesktop",
+  );
+  if (result.redirectWebSearchesToDesktop !== true) {
+    return;
+  }
+
+  // Spotify treats a bare " - " like a NOT/exclude operator, so a term
+  // built as "Artist - Title" can return no results in the app. Strip
+  // that separator down to a plain space. Hyphens inside words (e.g.
+  // "T-Rex") are left alone since they're not surrounded by spaces.
+  const term = decodeURIComponent(match[1].replace(/\+/g, " "))
+    .replace(/\s+-\s+/g, " ")
+    .trim();
+
+  if (!term) {
+    return;
+  }
+
+  redirectingTabs.add(tabId);
+  chrome.tabs.update(tabId, { url: "spotify:search:" + '"' + term + '"' });
+
+  // Give the browser a moment to actually hand off to the spotify: URI
+  // before we pull the tab out from under it.
+  setTimeout(async () => {
+    try {
+      await chrome.tabs.remove(tabId);
+    } catch {
+      // Tab may already be gone (e.g. the user closed it manually).
+    } finally {
+      redirectingTabs.delete(tabId);
+    }
+  }, 300);
+};
+
 // On install
 chrome.runtime.onInstalled.addListener((details) => {
   // Opens the first run page
@@ -56,7 +114,10 @@ chrome.runtime.onInstalled.addListener((details) => {
 
   // Sets the default setting for the search target
   if (details.reason == chrome.runtime.OnInstalledReason.INSTALL) {
-    chrome.storage.local.set({ ultimateSpotifyButton: "desktop" });
+    chrome.storage.local.set({
+      ultimateSpotifyButton: "desktop",
+      redirectWebSearchesToDesktop: false,
+    });
   }
 });
 
@@ -69,6 +130,10 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 
 // New page load listener
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  if (changeInfo.url) {
+    redirectExternalSearchToDesktop(tabId, changeInfo.url);
+  }
+
   for (const website of WEBSITES) {
     if (website.pattern.test(tab.url)) {
       chrome.scripting.executeScript({

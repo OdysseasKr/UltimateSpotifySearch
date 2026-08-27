@@ -17,8 +17,13 @@
 // Load values
 
 async function initValue() {
-  const result = await chrome.storage.local.get("ultimateSpotifyButton");
+  const result = await chrome.storage.local.get([
+    "ultimateSpotifyButton",
+    "redirectWebSearchesToDesktop",
+  ]);
   document.querySelector("#spotifyTarget").value = result.ultimateSpotifyButton;
+  document.querySelector("#redirectWebSearches").checked =
+    result.redirectWebSearchesToDesktop === true;
 }
 initValue();
 
@@ -26,3 +31,10 @@ initValue();
 document.querySelector("#spotifyTarget").addEventListener("change", (e) => {
   chrome.storage.local.set({ ultimateSpotifyButton: e.target.value });
 });
+document
+  .querySelector("#redirectWebSearches")
+  .addEventListener("change", (e) => {
+    chrome.storage.local.set({
+      redirectWebSearchesToDesktop: e.target.checked,
+    });
+  });
