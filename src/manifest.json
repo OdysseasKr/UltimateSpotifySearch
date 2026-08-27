@@ -13,7 +13,8 @@
   "host_permissions": [
     "https://*.youtube.com/*",
     "https://*.soundcloud.com/*",
-    "https://*.bandcamp.com/*"
+    "https://*.bandcamp.com/*",
+    "https://open.spotify.com/*"
   ],
 
   "icons": {
